@@ -1,30 +1,27 @@
 # Speak30 – 30-Day Speaking Challenge (MVP)
 
-Live at `/speak/`. Plain HTML/CSS/JS, no build step.
+Live at `/speak/`. Plain HTML/CSS/JS, no build step, no libraries, no external services.
 
 ## How it works
 1. Pick a topic type (12 categories × 10 topics, or your own), a level, thinking time and speaking time.
-2. Thinking countdown → "your turn" → the speaking timer starts on your first word (microphone volume detection).
-3. Audio is recorded locally, then transcribed **on the device** by Whisper `tiny.en` (Transformers.js + ONNX Runtime WASM).
-4. A rule-based coach scores pace, fillers, hedging, vocabulary, repetition, structure, sentence length, time used, pauses and topic focus.
+2. Thinking countdown → "your turn" → the speaking timer starts on your first word.
+3. The browser's built-in speech recognition (Web Speech API) writes the transcript live.
+4. A rule-based coach scores pace, fillers, hedging, vocabulary, repetition, structure, sentence length (when punctuated), time used, pauses and topic focus.
 5. History and the 30-day streak are stored in `localStorage`.
 
 ## Offline
-- `sw.js` caches the app shell, `vendor/` runtime and `models/` files.
-- Speech model weights (~41 MB) are downloaded once from Hugging Face on first use and kept in the browser cache.
-- To self-host the weights instead (no Hugging Face request at all), put these files in
-  `models/onnx-community/whisper-tiny.en/onnx/`:
-  - `encoder_model_quantized.onnx` (~10 MB)
-  - `decoder_model_merged_quantized.onnx` (~31 MB)
-
-  from https://huggingface.co/onnx-community/whisper-tiny.en/tree/main/onnx. The app picks up local files automatically.
+- `sw.js` caches the whole app, so it opens and runs with no internet.
+- Transcription depends on the browser:
+  - Chrome/Edge normally need internet for speech recognition (the browser uses its own speech service).
+  - Newer Chrome can recognise speech on-device. The "Check offline support" button asks the browser; if supported, the app uses it.
+  - Firefox has no speech recognition. Sessions still work, and the report shows time and pauses only.
 
 ## Files
 | File | Purpose |
 |---|---|
 | `js/app.js` | Screens, session flow, report rendering |
-| `js/audio.js`, `js/recorder-worklet.js` | Mic, first-word detection, pauses, 16 kHz conversion |
-| `js/stt-worker.js` | Whisper transcription in a Web Worker |
+| `js/speech.js` | Browser speech recognition wrapper |
+| `js/audio.js`, `js/recorder-worklet.js` | Mic volume: first-word detection, pauses, level meter (no audio stored) |
 | `js/analyzer.js`, `js/lang/en.js` | Coach scoring; add `lang/hi.js` for Hindi later |
 | `js/topics.js` | Topic library |
 | `js/storage.js` | Settings, history, challenge |

@@ -2,83 +2,39 @@ import { CATEGORIES, LEVELS, findCategory, pickTopic } from './topics.js';
 import { analyze } from './analyzer.js';
 import { store, dayKey } from './storage.js';
 import { Mic } from './audio.js';
+import { Transcriber, sttSupported, onDeviceStatus, installOnDevice } from './speech.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (sec) => { sec = Math.max(0, Math.ceil(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
 
-const MODEL_FILES = ['onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx'];
-const MODEL_REMOTE = 'https://huggingface.co/onnx-community/whisper-tiny.en/resolve/main/';
-const MODEL_LOCAL = new URL('../models/onnx-community/whisper-tiny.en/', import.meta.url).href;
-const VENDOR_CACHE = 'speak30-vendor-v1';
-const VENDOR_FILES = ['vendor/transformers.min.js', 'vendor/ort-wasm-simd-threaded.jsep.mjs', 'vendor/ort-wasm-simd-threaded.jsep.wasm'];
+// Browser speech recognition status:
+// 'unsupported' | 'online' (needs internet) | 'available' (on-device) | 'downloadable' | 'downloading'
+let speechStatus = 'online';
 
-/* ------------------------------------------------------------------ */
-/* Speech-to-text worker                                               */
-/* ------------------------------------------------------------------ */
+// The on-device check is a new browser feature and has crashed tabs in some builds,
+// so it only runs when the user asks, and a crash is remembered.
+const ONDEVICE_KEY = 'speak30:ondevice';
+const getOnDevice = () => { try { return localStorage.getItem(ONDEVICE_KEY); } catch { return null; } };
+const setOnDevice = (v) => { try { localStorage.setItem(ONDEVICE_KEY, v); } catch { /* ignore */ } };
+const canCheckOnDevice = () => typeof (window.SpeechRecognition || window.webkitSpeechRecognition)?.available === 'function'
+  && getOnDevice() !== 'crashed';
 
-const stt = {
-  worker: null,
-  status: 'unknown', // unknown | missing | loading | ready | error
-  error: '',
-  progress: 0,
-  pending: new Map(),
-  seq: 0,
-  listeners: new Set(),
-
-  init() {
-    this.worker = new Worker(new URL('./stt-worker.js', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e) => {
-      const m = e.data;
-      if (m.type === 'progress') { this.status = 'loading'; this.progress = m.total ? m.loaded / m.total : 0; }
-      else if (m.type === 'ready') { this.status = 'ready'; this.progress = 1; ensureVendorCached(); }
-      else if (m.type === 'load-error') { this.status = 'error'; this.error = m.message; }
-      else if (m.type === 'result' || m.type === 'error') {
-        const p = this.pending.get(m.id);
-        this.pending.delete(m.id);
-        if (p) m.type === 'result' ? p.resolve(m) : p.reject(new Error(m.message));
-      }
-      this.listeners.forEach((fn) => fn());
-    };
-  },
-  load() {
-    if (this.status === 'ready' || this.status === 'loading') return;
-    this.status = 'loading';
-    this.progress = 0;
-    this.worker.postMessage({ type: 'load' });
-    this.listeners.forEach((fn) => fn());
-  },
-  transcribe(audio) {
-    const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]);
-    });
-  },
-  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
-};
-
-async function isModelCached() {
-  try {
-    const c = await caches.open('transformers-cache');
-    for (const f of MODEL_FILES) {
-      if (!(await c.match(MODEL_REMOTE + f)) && !(await c.match(MODEL_LOCAL + f))) return false;
-    }
-    return true;
-  } catch { return false; }
+async function checkOnDevice() {
+  setOnDevice('checking');
+  const st = await onDeviceStatus();
+  setOnDevice(st);
+  speechStatus = ['available', 'downloadable', 'downloading'].includes(st) ? st : 'online';
 }
 
-// Make sure the ONNX runtime files are stored for offline use even if the
-// service worker was not yet controlling the page when they were first fetched.
-async function ensureVendorCached() {
-  try {
-    const c = await caches.open(VENDOR_CACHE);
-    for (const f of VENDOR_FILES) {
-      const url = new URL(f, location.href).href;
-      if (!(await c.match(url))) await c.add(url);
-    }
-  } catch (e) { console.warn('Vendor cache failed', e); }
+async function initSpeechStatus() {
+  if (!sttSupported()) { speechStatus = 'unsupported'; return; }
+  const prev = getOnDevice();
+  if (prev === 'checking') { setOnDevice('crashed'); speechStatus = 'online'; return; } // last check crashed
+  // Only re-check automatically if an earlier check worked and found on-device support.
+  if (['available', 'downloadable', 'downloading'].includes(prev)) await checkOnDevice();
+  else speechStatus = 'online';
 }
 
 /* ------------------------------------------------------------------ */
@@ -132,28 +88,28 @@ function renderHome() {
   $('#grid').innerHTML = ch.cells
     .map((c) => `<div class="cell ${c.done ? 'done' : ''} ${c.today ? 'today' : ''} ${c.future ? 'future' : ''}" title="${c.day}">${c.done ? '✓' : c.n}</div>`)
     .join('');
-  renderModelCard();
+  renderSpeechCard();
 }
 
-function renderModelCard() {
+function renderSpeechCard() {
   const card = $('#model-card');
   const btn = $('#model-btn');
-  const text = $('#model-text');
-  const bar = $('#model-progress');
-  card.hidden = stt.status === 'ready' || stt.status === 'unknown';
-  bar.hidden = stt.status !== 'loading';
-  bar.firstElementChild.style.width = `${Math.round(stt.progress * 100)}%`;
-  btn.hidden = stt.status === 'loading';
-  if (stt.status === 'loading') text.textContent = `Downloading speech engine… ${Math.round(stt.progress * 100)}%`;
-  else if (stt.status === 'error') {
-    text.textContent = navigator.onLine
-      ? `Couldn't load the speech engine (${stt.error}). Try again.`
-      : 'You’re offline. Connect once to download the speech engine (~41 MB). After that it works offline.';
-    btn.textContent = 'Retry';
-  } else {
-    text.innerHTML = 'Download once (~41&nbsp;MB) to transcribe your voice on this device, even without internet. Audio never leaves your device.';
-    btn.textContent = 'Download';
-  }
+  card.hidden = false;
+  const checked = getOnDevice();
+  const showCheck = speechStatus === 'online' && canCheckOnDevice() && !['unavailable', 'unknown'].includes(checked);
+  btn.hidden = !(speechStatus === 'downloadable' || showCheck);
+  btn.textContent = speechStatus === 'downloadable' ? 'Enable offline' : 'Check offline support';
+  const msg = {
+    available: '✅ Your browser recognises speech on this device, so it works offline too.',
+    downloadable: 'Your browser can recognise speech offline after it downloads its own English speech pack. Tap “Enable offline”.',
+    downloading: 'Your browser is downloading its offline speech pack…',
+    online: checked === 'unavailable' || checked === 'unknown' || checked === 'crashed'
+      ? 'Uses your browser’s built-in speech recognition. This browser can’t do it offline, so transcripts need internet. Everything else works offline.'
+      : 'Uses your browser’s built-in speech recognition. It may need internet for transcripts. Everything else works offline.',
+    unsupported: 'This browser has no built-in speech recognition. Use Chrome, Edge or Safari for transcripts. You can still practise; the report will show time and pauses only.',
+  }[speechStatus];
+  $('#model-text').textContent = msg;
+  card.classList.toggle('warn', speechStatus === 'unsupported');
 }
 
 /* ------------------------------------------------------------------ */
@@ -236,25 +192,31 @@ function countdown(seconds, onTick, onDone) {
 async function startSession(topic) {
   const settings = store.settings;
   lastTopic = topic;
-  session = { topic, thinkSec: settings.thinkSec, speakSec: settings.speakSec, phase: null, timer: null, mic: new Mic() };
+  session = {
+    topic, thinkSec: settings.thinkSec, speakSec: settings.speakSec, phase: null, timer: null,
+    mic: new Mic(), micOk: false, stt: null, startedAt: 0,
+  };
 
   const cat = findCategory(topic.category);
   $('#topic-meta').textContent = cat ? `${cat.icon} ${cat.label} · ${topic.level}` : '✍️ Your topic';
   $('#topic-text').textContent = topic.text;
   $('#timer').textContent = fmt(session.thinkSec);
+  $('#live-text').textContent = '';
   setRing(1);
   location.hash = 'session';
 
-  // Kick off model loading in the background so it's ready when we finish.
-  if (stt.status === 'missing' || stt.status === 'error') { if (navigator.onLine) stt.load(); }
-
   try {
     await session.mic.open();
+    if (session) session.micOk = true;
   } catch (e) {
-    const s = session; session = null; s?.mic.close();
-    alert('Microphone access is needed to practise. Please allow the microphone and try again.');
-    go('setup');
-    return;
+    session?.mic.close();
+    if (e?.name === 'NotAllowedError') {
+      session = null;
+      alert('Microphone access is needed to practise. Please allow the microphone and try again.');
+      go('setup');
+      return;
+    }
+    // Volume monitor unavailable: carry on with speech recognition only.
   }
   if (!session) return; // cancelled meanwhile
 
@@ -269,7 +231,7 @@ async function startSession(topic) {
 
   if (session.thinkSec > 0) {
     setPhase('thinking');
-    session.mic.calibrate();
+    if (session.micOk) session.mic.calibrate();
     countdown(session.thinkSec, (left) => { $('#timer').textContent = fmt(left); setRing(left / session.thinkSec); }, startWaiting);
   } else {
     startWaiting();
@@ -282,51 +244,75 @@ function startWaiting() {
   setPhase('waiting');
   $('#timer').textContent = fmt(session.speakSec);
   setRing(1);
-  session.mic.arm();
+  if (session.micOk) session.mic.arm();
+  startTranscriber();
+}
+
+function startTranscriber() {
+  if (!sttSupported()) return;
+  const s = session;
+  s.stt = new Transcriber({
+    local: speechStatus === 'available',
+    onFirstWord: () => { if (session === s) startSpeaking(); },
+    onText: (t) => { if (session === s) $('#live-text').textContent = t.length > 220 ? `…${t.slice(-220).replace(/^\S*\s/, '')}` : t; },
+    onError: (err) => {
+      if (session !== s) return;
+      // Some phones can't share the mic between the volume monitor and speech recognition.
+      if (err === 'audio-capture' && s.micOk) {
+        s.mic.close();
+        s.micOk = false;
+        $('#meter-bar').style.width = '0';
+        s.stt.retry();
+      } else if (err === 'network') {
+        $('#phase-hint').textContent = 'Speech recognition needs internet in this browser. Timer still runs.';
+      } else if (err === 'not-allowed' || err === 'service-not-allowed') {
+        $('#phase-hint').textContent = 'Speech recognition was blocked. Timer still runs.';
+      }
+    },
+  });
+  try { s.stt.start(); } catch (e) { console.warn('Speech recognition failed to start', e); }
 }
 
 function startSpeaking() {
   if (!session || session.phase === 'speaking') return;
+  session.startedAt = performance.now();
+  if (session.micOk) session.mic.begin();
   setPhase('speaking');
   countdown(session.speakSec, (left) => { $('#timer').textContent = fmt(left); setRing(left / session.speakSec); }, finishSession);
 }
 
 async function finishSession() {
-  if (!session) return;
+  if (!session || session.phase !== 'speaking') return;
   const s = session;
   session = null;
   clearInterval(s.timer);
   releaseWakeLock();
-  const rec = await s.mic.stop();
+  const speakSec = (performance.now() - s.startedAt) / 1000;
+  const pauses = s.micOk ? s.mic.stop() : [];
   s.mic.close();
-  if (!rec) { go('home'); return; }
 
   processing = true;
   location.hash = 'processing';
-  const unsub = stt.onChange(updateProcessing);
-  updateProcessing();
 
   let transcript = '';
   let sttError = null;
-  let sttMs = null;
-  try {
-    if (stt.status !== 'ready' && stt.status !== 'loading') {
-      if (!navigator.onLine && !(await isModelCached())) throw new Error('offline-no-model');
-      stt.load();
-    }
-    const out = await stt.transcribe(rec.audio);
-    transcript = cleanTranscript(out.text);
-    sttMs = out.ms;
-  } catch (e) {
-    sttError = e.message === 'offline-no-model'
-      ? 'The speech engine isn’t downloaded yet and you’re offline. Connect once to download it.'
-      : `Transcription failed: ${e.message}`;
+  if (!s.stt) {
+    sttError = 'This browser has no built-in speech recognition, so there is no transcript. Try Chrome, Edge or Safari.';
+  } else {
+    transcript = cleanTranscript(await s.stt.stop());
+    const errs = {
+      network: 'Speech recognition needs internet in this browser, and you were offline.',
+      'not-allowed': 'Speech recognition was blocked. Allow the microphone for this site and try again.',
+      'service-not-allowed': 'Speech recognition is turned off in this browser.',
+      'language-not-supported': 'This browser doesn’t support English speech recognition.',
+      'audio-capture': 'The microphone couldn’t be used for speech recognition.',
+    };
+    if (!transcript) sttError = errs[s.stt.error] || 'No speech was recognised. Speak clearly and close to the microphone.';
   }
-  unsub();
 
   const analysis = transcript
     ? analyze({
-      transcript, speakSec: rec.speakSec, targetSec: s.speakSec, pauses: rec.pauses,
+      transcript, speakSec, targetSec: s.speakSec, pauses,
       topic: { text: s.topic.text, keywords: findCategory(s.topic.category)?.keywords || [] },
     })
     : null;
@@ -338,11 +324,10 @@ async function finishSession() {
     topic: s.topic,
     thinkSec: s.thinkSec,
     targetSec: s.speakSec,
-    speakSec: rec.speakSec,
-    pauses: rec.pauses,
+    speakSec,
+    pauses,
     transcript,
     sttError,
-    sttMs,
     analysis,
   };
   store.addSession(record);
@@ -350,29 +335,17 @@ async function finishSession() {
   location.hash = `report/${record.id}`;
 }
 
-function updateProcessing() {
-  const loading = stt.status === 'loading';
-  $('#proc-title').textContent = loading ? 'Preparing the speech engine…' : 'Transcribing on your device…';
-  $('#proc-text').textContent = loading
-    ? 'First time only. Downloading ~41 MB, then it works offline.'
-    : 'This can take 10–60 seconds. Your audio never leaves this device.';
-  $('#proc-progress').hidden = !loading;
-  $('#proc-progress').firstElementChild.style.width = `${Math.round(stt.progress * 100)}%`;
-}
-
 function cancelSession() {
   if (!session) return;
   clearInterval(session.timer);
+  session.stt?.abort();
   session.mic.close();
   session = null;
   releaseWakeLock();
 }
 
 function cleanTranscript(text) {
-  return (text || '')
-    .replace(/\[[^\]]*\]|\([^)]*\)|♪/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return (text || '').replace(/\s+/g, ' ').trim();
 }
 
 let wakeLock = null;
@@ -462,7 +435,7 @@ function renderReport(s) {
       <h3>📝 Transcript</h3>
       <p class="legend"><mark class="f">filler</mark> <mark class="h">hedge</mark></p>
       <div class="transcript">${highlight(s.transcript, a.highlights.fillers, a.highlights.hedges)}</div>
-      <p class="note">Transcribed on your device${s.sttMs ? ` in ${(s.sttMs / 1000).toFixed(1)}s` : ''}. The speech engine tends to drop “um/uh”, so the real filler count may be higher.</p>
+      <p class="note">Transcribed by your browser’s built-in speech recognition. It often drops “um/uh” and adds little punctuation, so the real filler count may be higher.</p>
     </div>`;
 
   $('#report').innerHTML = html;
@@ -522,11 +495,20 @@ function bindEvents() {
   });
 
   $('#skip-btn').addEventListener('click', () => startWaiting());
-  $('#start-now-btn').addEventListener('click', () => session?.mic.forceStart());
+  $('#start-now-btn').addEventListener('click', () => startSpeaking());
   $('#stop-btn').addEventListener('click', () => finishSession());
   $('#cancel-btn').addEventListener('click', () => { cancelSession(); go('setup'); });
   $('#again-btn').addEventListener('click', () => { if (lastTopic) startSession(lastTopic); });
-  $('#model-btn').addEventListener('click', () => stt.load());
+  $('#model-btn').addEventListener('click', async () => {
+    $('#model-btn').disabled = true;
+    if (speechStatus === 'downloadable') {
+      speechStatus = 'downloading'; renderSpeechCard();
+      await installOnDevice();
+    }
+    await checkOnDevice();
+    $('#model-btn').disabled = false;
+    renderSpeechCard();
+  });
   $('#reset-btn').addEventListener('click', () => {
     if (confirm('Restart the 30-day challenge? Your session history stays.')) { store.resetChallenge(); go('home'); }
   });
@@ -545,22 +527,14 @@ async function boot() {
 
   const problems = [];
   if (!Mic.supported()) problems.push('This browser can’t record audio. Please use a recent Chrome, Edge, Safari or Firefox.');
-  if (!window.Worker || typeof WebAssembly !== 'object') problems.push('This browser can’t run the on-device speech engine.');
   if (!window.isSecureContext) problems.push('The microphone only works over HTTPS.');
   if (problems.length) { $('#support-warning').hidden = false; $('#support-warning').innerHTML = problems.map(esc).join('<br>'); }
-
-  stt.init();
-  stt.onChange(() => { if (!$('#screen-home').hidden) renderModelCard(); });
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW failed', e));
   }
-  navigator.storage?.persist?.().catch(() => {});
 
-  // If the model was downloaded before, warm it up silently. Otherwise offer a download.
-  if (await isModelCached()) stt.load();
-  else stt.status = 'missing';
-
+  await initSpeechStatus();
   route();
 }
 

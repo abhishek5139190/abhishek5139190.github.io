@@ -207,3 +207,4 @@ mark.h { background: rgba(217, 119, 6, .2); color: inherit; border-radius: 4px; 
 .hist-score { font-weight: 800; font-size: 1.2rem; }
 .empty { text-align: center; color: var(--muted); padding: 32px 0; }
 #screen-report .actions .btn { flex: 1 1 auto; }
+.live-text { color: var(--muted); font-size: .95rem; min-height: 3em; max-width: 560px; margin: 12px auto 0; }

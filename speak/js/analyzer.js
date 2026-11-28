@@ -194,17 +194,21 @@ export function analyze({ transcript, speakSec, targetSec, pauses = [], topic, l
   };
 
   // ---- Sentence clarity ----
+  // Only scored when the transcript has punctuation (many browsers return none).
   const sentences = splitSentences(text);
-  const lens = sentences.map((s) => tokenize(s).length);
-  const avgLen = lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length : 0;
-  const longCount = lens.filter((l) => l > 30).length;
-  // Plain-language guidance commonly targets ~15–20 words per sentence.
-  let clarityScore = avgLen === 0 ? 50 : avgLen <= 22 && avgLen >= 8 ? 100 : avgLen > 22 ? clamp(100 - (avgLen - 22) * 5) : clamp(100 - (8 - avgLen) * 10);
-  clarityScore = clamp(clarityScore - longCount * 5);
-  result.metrics.clarity = {
-    label: 'Sentence clarity', value: `${round(avgLen, 1)} words/sentence`, score: clarityScore, raw: avgLen,
-    note: avgLen > 22 ? 'Sentences run long. Break them up.' : avgLen < 8 && avgLen > 0 ? 'Very short, choppy sentences. Connect ideas.' : 'Sentence length is easy to follow.',
-  };
+  const punctuated = /[.!?]/.test(text) && sentences.length >= 2;
+  if (punctuated) {
+    const lens = sentences.map((s) => tokenize(s).length);
+    const avgLen = lens.reduce((a, b) => a + b, 0) / lens.length;
+    const longCount = lens.filter((l) => l > 30).length;
+    // Plain-language guidance commonly targets ~15–20 words per sentence.
+    let clarityScore = avgLen <= 22 && avgLen >= 8 ? 100 : avgLen > 22 ? clamp(100 - (avgLen - 22) * 5) : clamp(100 - (8 - avgLen) * 10);
+    clarityScore = clamp(clarityScore - longCount * 5);
+    result.metrics.clarity = {
+      label: 'Sentence clarity', value: `${round(avgLen, 1)} words/sentence`, score: clarityScore, raw: avgLen,
+      note: avgLen > 22 ? 'Sentences run long. Break them up.' : avgLen < 8 ? 'Very short, choppy sentences. Connect ideas.' : 'Sentence length is easy to follow.',
+    };
+  }
 
   // ---- Time used ----
   const used = targetSec ? speakSec / targetSec : 1;
@@ -241,7 +245,7 @@ export function analyze({ transcript, speakSec, targetSec, pauses = [], topic, l
   const weights = { pace: 15, fillers: 20, confidence: 10, vocabulary: 10, repetition: 5, structure: 15, clarity: 10, time: 10, pauses: 5 };
   if (result.metrics.focus) weights.focus = 5;
   let total = 0, wsum = 0;
-  for (const [k, w] of Object.entries(weights)) { total += result.metrics[k].score * w; wsum += w; }
+  for (const [k, w] of Object.entries(weights)) { if (!result.metrics[k]) continue; total += result.metrics[k].score * w; wsum += w; }
   result.score = Math.round(total / wsum);
   if (result.tooShort) result.score = Math.min(result.score, 40);
 

@@ -38,11 +38,10 @@
 
       <div id="model-card" class="card model" hidden>
         <div>
-          <strong>Offline speech engine</strong>
-          <p id="model-text" class="muted">Download once (~41&nbsp;MB) to transcribe your voice on this device, even without internet. Audio never leaves your device.</p>
-          <div id="model-progress" class="progress" hidden><div></div></div>
+          <strong>🎙️ Speech recognition</strong>
+          <p id="model-text" class="muted"></p>
         </div>
-        <button id="model-btn" class="btn">Download</button>
+        <button id="model-btn" class="btn" hidden>Enable offline</button>
       </div>
 
       <div id="support-warning" class="card warn" hidden></div>
@@ -103,6 +102,7 @@
       <p id="phase-hint" class="hint">Plan 3 points: opening, example, conclusion.</p>
 
       <div class="meter" aria-hidden="true"><div id="meter-bar"></div></div>
+      <p id="live-text" class="live-text" aria-live="polite"></p>
 
       <div class="actions center">
         <button id="skip-btn" class="btn">I’m ready</button>
@@ -115,9 +115,8 @@
     <!-- PROCESSING -->
     <section id="screen-processing" class="screen center-screen" hidden>
       <div class="spinner"></div>
-      <h2 id="proc-title">Transcribing on your device…</h2>
-      <p id="proc-text" class="muted">This can take 10–60 seconds. Your audio never leaves this device.</p>
-      <div id="proc-progress" class="progress" hidden><div></div></div>
+      <h2>Analysing your talk…</h2>
+      <p class="muted">Your coach report is almost ready.</p>
     </section>
 
     <!-- REPORT -->
