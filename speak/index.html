@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Speak30 – 30-Day Speaking Challenge</title>
+  <meta name="description" content="Practise speaking on random topics for 30 days. Get instant, private coaching feedback. Works offline.">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#home" class="brand"><span class="logo">🎙️</span> Speak30</a>
+    <nav>
+      <a href="#history" class="navlink">History</a>
+    </nav>
+  </header>
+
+  <div id="offline-badge" class="badge-offline" hidden>Offline</div>
+
+  <main>
+    <!-- HOME -->
+    <section id="screen-home" class="screen">
+      <div class="card hero">
+        <p class="eyebrow" id="challenge-label">30-day challenge</p>
+        <h1 id="challenge-title">Speak for a few minutes a day. Get better every day.</h1>
+        <div class="stats">
+          <div><span id="stat-done">0</span><small>days done</small></div>
+          <div><span id="stat-streak">0</span><small>day streak 🔥</small></div>
+          <div><span id="stat-best">–</span><small>best score</small></div>
+        </div>
+        <div id="grid" class="grid" aria-label="30 day progress"></div>
+        <button class="btn primary big" data-go="setup">Start today’s session</button>
+      </div>
+
+      <div id="model-card" class="card model" hidden>
+        <div>
+          <strong>Offline speech engine</strong>
+          <p id="model-text" class="muted">Download once (~41&nbsp;MB) to transcribe your voice on this device, even without internet. Audio never leaves your device.</p>
+          <div id="model-progress" class="progress" hidden><div></div></div>
+        </div>
+        <button id="model-btn" class="btn">Download</button>
+      </div>
+
+      <div id="support-warning" class="card warn" hidden></div>
+    </section>
+
+    <!-- SETUP -->
+    <section id="screen-setup" class="screen" hidden>
+      <h2>Set up your session</h2>
+
+      <div class="field">
+        <label>1. Topic type</label>
+        <div id="cat-list" class="chips"></div>
+        <textarea id="custom-topic" class="input" rows="2" placeholder="Type your own topic…" hidden></textarea>
+      </div>
+
+      <div class="field">
+        <label>2. Level</label>
+        <div id="level-list" class="segmented"></div>
+      </div>
+
+      <div class="field two">
+        <div>
+          <label for="think-sec">3. Thinking time</label>
+          <div class="with-unit"><input id="think-sec" class="input" type="number" min="0" max="600" inputmode="numeric"><span>sec</span></div>
+          <div class="presets" data-target="think-sec" data-values="15,30,60"></div>
+        </div>
+        <div>
+          <label for="speak-sec">4. Speaking time</label>
+          <div class="with-unit"><input id="speak-sec" class="input" type="number" min="15" max="600" inputmode="numeric"><span>sec</span></div>
+          <div class="presets" data-target="speak-sec" data-values="60,120,180,300"></div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn ghost" data-go="home">Back</button>
+        <button id="begin-btn" class="btn primary big">Get my topic</button>
+      </div>
+    </section>
+
+    <!-- SESSION -->
+    <section id="screen-session" class="screen session" hidden>
+      <div class="topic-card">
+        <p class="eyebrow" id="topic-meta"></p>
+        <h2 id="topic-text"></h2>
+      </div>
+
+      <div class="timer-wrap">
+        <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+          <circle id="ring-fg" class="ring-fg" cx="60" cy="60" r="52"></circle>
+        </svg>
+        <div class="timer-center">
+          <div id="phase-label" class="phase">Thinking</div>
+          <div id="timer" class="timer">0:30</div>
+        </div>
+      </div>
+
+      <p id="phase-hint" class="hint">Plan 3 points: opening, example, conclusion.</p>
+
+      <div class="meter" aria-hidden="true"><div id="meter-bar"></div></div>
+
+      <div class="actions center">
+        <button id="skip-btn" class="btn">I’m ready</button>
+        <button id="start-now-btn" class="btn" hidden>Start now</button>
+        <button id="stop-btn" class="btn danger" hidden>Stop</button>
+        <button id="cancel-btn" class="btn ghost">Cancel</button>
+      </div>
+    </section>
+
+    <!-- PROCESSING -->
+    <section id="screen-processing" class="screen center-screen" hidden>
+      <div class="spinner"></div>
+      <h2 id="proc-title">Transcribing on your device…</h2>
+      <p id="proc-text" class="muted">This can take 10–60 seconds. Your audio never leaves this device.</p>
+      <div id="proc-progress" class="progress" hidden><div></div></div>
+    </section>
+
+    <!-- REPORT -->
+    <section id="screen-report" class="screen" hidden>
+      <div id="report"></div>
+      <div class="actions">
+        <button class="btn ghost" data-go="home">Home</button>
+        <button id="again-btn" class="btn">Same topic again</button>
+        <button class="btn primary" data-go="setup">New topic</button>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="screen-history" class="screen" hidden>
+      <h2>History</h2>
+      <div id="history-list"></div>
+      <div class="actions">
+        <button class="btn ghost" data-go="home">Back</button>
+        <button id="reset-btn" class="btn ghost danger-text">Restart challenge</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
